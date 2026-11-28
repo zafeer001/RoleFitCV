@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RoleFitCV — Jobs & Tailored CV</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 860px; margin: 32px auto; padding: 0 16px; background: #f8fafc; color: #1e293b; }
+    .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 22px; margin-bottom: 20px; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); }
+    .mode-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 18px; }
+    .mode-btn { padding: 12px 16px; border: 2px solid #cbd5e1; border-radius: 8px; background: #f8fafc; color: #334155; font-size: 15px; font-weight: bold; cursor: pointer; text-align: center; }
+    .mode-btn.active { border-color: #2563eb; background: #eff6ff; color: #1d4ed8; }
+    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    @media (max-width: 640px) { .row-2, .mode-switch { grid-template-columns: 1fr; } }
+    label { display: block; font-weight: bold; margin-top: 14px; margin-bottom: 6px; font-size: 14px; }
+    input[type="text"], input[type="number"], textarea { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-family: inherit; font-size: 14px; }
+    textarea { min-height: 125px; }
+    .merged-box { min-height: 300px; line-height: 1.45; }
+    .primary-btn { margin-top: 16px; padding: 11px 20px; background: #2563eb; color: #fff; border: none; border-radius: 6px; font-size: 15px; font-weight: bold; cursor: pointer; }
+    .primary-btn:hover { background: #1d4ed8; }
+    .action-btn { display: inline-block; margin-top: 12px; margin-right: 8px; padding: 9px 15px; background: #2563eb; color: #fff; border: none; border-radius: 6px; font-size: 14px; cursor: pointer; }
+    .action-btn.secondary { background: #475569; }
+    .action-btn:hover { opacity: 0.92; }
+    .score { font-size: 34px; font-weight: bold; color: #2563eb; }
+    .tags span { display: inline-block; padding: 4px 10px; margin: 4px 4px 0 0; border-radius: 999px; font-size: 13px; }
+    .matched { background: #dcfce7; color: #166534; }
+    .missing { background: #fee2e2; color: #991b1b; }
+    .job-list { list-style: none; padding: 0; margin: 12px 0 0; }
+    .job-list li { padding: 12px 14px; border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 10px; background: #f8fafc; }
+    .job-list li a { color: #1d4ed8; text-decoration: none; font-size: 15px; }
+    .job-list li a:hover { text-decoration: underline; }
+    .suggestions li { margin-bottom: 8px; line-height: 1.45; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 14px; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid #e2e8f0; }
+    .error { color: #b91c1c; font-weight: bold; margin-top: 12px; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div>
+      <h1 style="margin: 0; color: #2563eb;">RoleFitCV</h1>
+      <small>Signed in as <strong>{{ username }}</strong></small>
+    </div>
+    <a href="/logout">Log out</a>
+  </div>
+
+  <div class="card">
+    <div class="mode-switch">
+      <button type="button" id="tab-jobs" class="mode-btn {% if active_mode != 'cv' %}active{% endif %}" onclick="switchMode('jobs')">
+        1. Find Matching Jobs
+      </button>
+      <button type="button" id="tab-cv" class="mode-btn {% if active_mode == 'cv' %}active{% endif %}" onclick="switchMode('cv')">
+        2. Create CV
+      </button>
+    </div>
+
+    <form method="POST" enctype="multipart/form-data">
+      <input type="hidden" id="mode-input" name="mode" value="{{ active_mode or 'jobs' }}" />
+
+      <div class="row-2">
+        <div>
+          <label for="target_role">Target Role</label>
+          <input type="text" id="target_role" name="target_role" placeholder="e.g., Python Developer / Software Engineer" value="{{ target_role or '' }}" />
+        </div>
+        <div>
+          <label for="years_of_exp">Years of Experience (0 for Fresher)</label>
+          <input type="number" step="0.5" min="0" max="40" id="years_of_exp" name="years_of_exp" value="{{ years_of_exp if years_of_exp is not none else '0' }}" required />
+        </div>
+      </div>
+
+      <label for="resume_pdf">Upload Resume PDF (optional)</label>
+      <input type="file" id="resume_pdf" name="resume_pdf" accept=".pdf" />
+
+      <label for="resume_text">Paste Resume Text</label>
+      <textarea id="resume_text" name="resume_text" placeholder="Paste your resume content here...">{{ resume_text or '' }}</textarea>
+
+      <div id="jd-wrapper" class="{% if active_mode != 'cv' %}hidden{% endif %}">
+        <label for="jd_text">Paste Target Job Description</label>
+        <textarea id="jd_text" name="jd_text" placeholder="Paste the job description you want to tailor your CV for...">{{ jd_text or '' }}</textarea>
+      </div>
+
+      <label for="user_inputs_text">Your Real Skills & Highlights (optional)</label>
+      <input
+        type="text"
+        id="user_inputs_text"
+        name="user_inputs_text"
+        placeholder="e.g., Python, SQL, HTML, OCR, NLP, AWS"
+        value="{{ user_inputs_text or '' }}"
+      />
+
+      <button type="submit" id="submit-btn" class="primary-btn">
+        {{ "Generate Tailored CV & ATS Score" if active_mode == "cv" else "Find Matching Jobs (Last 7 Days)" }}
+      </button>
+    </form>
+
+    {% if error %}
+      <p class="error">{{ error }}</p>
+    {% endif %}
+  </div>
+
+  {% if result and active_mode == "jobs" %}
+  <div class="card">
+    <h2>Matched Jobs ({{ result.job_matches.time_filter }})</h2>
+    <p><small>Filtered for <strong>{{ result.job_matches.experience_tier }}</strong> based on your CV skills.</small></p>
+    <ul class="job-list">
+      {% for job in result.job_matches.matched_jobs %}
+        <li>
+          <a href="{{ job.url }}" target="_blank" rel="noopener"><strong>{{ job.title }}</strong></a><br />
+          <small>{{ job.meta }}</small>
+        </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% if result and active_mode == "cv" %}
+  <div class="card">
+    <h2>ATS Match Score: <span class="score">{{ result.score }} / 100</span></h2>
+    <p>
+      <strong>Experience:</strong> {{ result.job_matches.years_of_exp }} |
+      <strong>Keywords Matched:</strong> {{ result.matched_count }} / {{ result.total_keywords }}
+    </p>
+
+    <h3>Matched Keywords</h3>
+    <div class="tags">
+      {% for kw in result.matched_keywords %}
+        <span class="matched">{{ kw }}</span>
+      {% else %}
+        <span>No keyword matches found.</span>
+      {% endfor %}
+    </div>
+
+    <h3>Missing Keywords</h3>
+    <div class="tags">
+      {% for kw in result.missing_keywords %}
+        <span class="missing">{{ kw }}</span>
+      {% else %}
+        <span>All extracted keywords matched!</span>
+      {% endfor %}
+    </div>
+
+    <h3>Experience Not Matched Against Job Description</h3>
+    <ul class="suggestions">
+      {% for gap in result.experience_gaps %}
+        <li>{{ gap }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>Tailored CV (Old Projects Replaced + Skills & Tools Updated)</h2>
+    <p><small>{{ result.merged_cv.note }}</small></p>
+    <form method="POST" action="/download-cv">
+      <textarea id="merged-cv-editor" name="edited_cv_text" class="merged-box">{{ result.merged_cv.merged_cv_text }}</textarea>
+      <div>
+        <button type="button" class="action-btn secondary" onclick="copyMergedCv(this)">Copy CV</button>
+        <button type="submit" class="action-btn" name="format" value="pdf">Download .PDF</button>
+        <button type="submit" class="action-btn" name="format" value="txt">Download .TXT</button>
+        <button type="submit" class="action-btn" name="format" value="md">Download .MD</button>
+      </div>
+    </form>
+  </div>
+  {% endif %}
+
+  {% if recent_scans %}
+  <div class="card">
+    <h2>Recent CV Scans</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Role</th>
+          <th>Score</th>
+          <th>Keywords</th>
+          <th>Date</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for scan in recent_scans %}
+        <tr>
+          <td>{{ scan.target_role }}</td>
+          <td>{{ scan.score }}/100</td>
+          <td>{{ scan.matched_count }}/{{ scan.total_keywords }}</td>
+          <td>{{ scan.scanned_at }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+
+  <script>
+    function switchMode(mode) {
+      document.getElementById("mode-input").value = mode;
+      const tabJobs = document.getElementById("tab-jobs");
+      const tabCv = document.getElementById("tab-cv");
+      const jdWrapper = document.getElementById("jd-wrapper");
+      const submitBtn = document.getElementById("submit-btn");
+
+      if (mode === "cv") {
+        tabCv.classList.add("active");
+        tabJobs.classList.remove("active");
+        jdWrapper.classList.remove("hidden");
+        submitBtn.innerText = "Generate Tailored CV & ATS Score";
+      } else {
+        tabJobs.classList.add("active");
+        tabCv.classList.remove("active");
+        jdWrapper.classList.add("hidden");
+        submitBtn.innerText = "Find Matching Jobs (Last 7 Days)";
+      }
+    }
+
+    function copyMergedCv(btn) {
+      const text = document.getElementById("merged-cv-editor").value;
+      navigator.clipboard.writeText(text).then(() => {
+        const prev = btn.innerText;
+        btn.innerText = "Copied!";
+        setTimeout(() => btn.innerText = prev, 1500);
+      });
+    }
+  </script>
+</body>
+</html>

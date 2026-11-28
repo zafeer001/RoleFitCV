@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RoleFitCV — Choose What You Want to Do</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 780px; margin: 48px auto; padding: 0 16px; background: #f8fafc; color: #1e293b; }
+    .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 32px; }
+    .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    @media (max-width: 640px) { .choices { grid-template-columns: 1fr; } }
+    .choice-card { display: block; text-decoration: none; background: #fff; border: 2px solid #e2e8f0; border-radius: 12px; padding: 26px; color: inherit; transition: border-color 0.15s ease, transform 0.15s ease; }
+    .choice-card:hover { border-color: #2563eb; transform: translateY(-2px); }
+    .choice-card h2 { margin: 0 0 8px; color: #2563eb; font-size: 20px; }
+    .choice-card p { margin: 0 0 14px; color: #475569; line-height: 1.45; font-size: 14px; }
+    .cta { display: inline-block; font-weight: bold; color: #1d4ed8; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div>
+      <h1 style="margin: 0; color: #2563eb;">RoleFitCV</h1>
+      <small>Signed in as <strong>{{ username }}</strong></small>
+    </div>
+    <a href="/logout">Log out</a>
+  </div>
+
+  <div class="choices">
+    <a href="/jobs" class="choice-card">
+      <h2>1. Find Matching Jobs</h2>
+      <p>Browse roles from the last 7 days filtered by your experience level, target role, and skills.</p>
+      <span class="cta">Go to Matching Jobs →</span>
+    </a>
+
+    <a href="/create-cv" class="choice-card">
+      <h2>2. Create CV</h2>
+      <p>Check your ATS keyword score, replace projects and skills in-place for a JD, and download PDF, TXT, or MD.</p>
+      <span class="cta">Go to CV Builder →</span>
+    </a>
+  </div>
+</body>
+</html>
