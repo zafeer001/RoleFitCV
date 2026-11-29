@@ -1,10 +1,10 @@
 from datetime import timedelta
-from email.message import EmailMessage
 from functools import wraps
 from io import BytesIO
+import json
 import os
 import re
-import smtplib
+import urllib.request
 
 from flask import (
     Flask,
@@ -22,7 +22,6 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
-from werkzeug.security import check_password_hash
 
 from database import (
     authenticate_user,
@@ -49,43 +48,45 @@ def get_serializer():
 
 
 def send_reset_email(to_email, reset_url):
-    smtp_host = (os.environ.get("SMTP_HOST") or "smtp.gmail.com").strip()
-    smtp_port = int((os.environ.get("SMTP_PORT") or "587").strip())
-    smtp_user = (
-        os.environ.get("MAIL_USERNAME") or os.environ.get("SMTP_USER") or ""
-    ).strip()
-    smtp_pass = (
-        os.environ.get("MAIL_APP_PASSWORD") or os.environ.get("SMTP_PASS") or ""
-    ).strip()
-    smtp_from = (
-        os.environ.get("SMTP_FROM") or smtp_user or "noreply@rolefitcv.app"
+    api_key = (os.environ.get("BREVO_API_KEY") or "").strip()
+    sender_email = (
+        os.environ.get("MAIL_USERNAME")
+        or os.environ.get("SMTP_USER")
+        or "zafeerkhan252@gmail.com"
     ).strip()
 
-    if not smtp_user or not smtp_pass:
+    if not api_key:
         print(f"[RoleFitCV Password Reset Link for {to_email}]: {reset_url}")
         return False
 
-    msg = EmailMessage()
-    msg["Subject"] = "RoleFitCV — Reset Your Password"
-    msg["From"] = smtp_from
-    msg["To"] = to_email
-    msg.set_content(
-        f"Hi,\n\nUse this link to reset your RoleFitCV password (valid for 30 minutes):\n"
-        f"{reset_url}\n\n"
-        "If you did not request this, you can ignore this email."
+    payload = {
+        "sender": {"name": "RoleFitCV", "email": sender_email},
+        "to": [{"email": to_email}],
+        "subject": "RoleFitCV — Reset Your Password",
+        "textContent": (
+            f"Hi,\n\nUse this link to reset your RoleFitCV password (valid for 30 minutes):\n"
+            f"{reset_url}\n\n"
+            "If you did not request this, you can ignore this email."
+        ),
+    }
+
+    req = urllib.request.Request(
+        "https://api.brevo.com/v3/smtp/email",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "accept": "application/json",
+            "api-key": api_key,
+            "content-type": "application/json",
+        },
+        method="POST",
     )
 
-    with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
-        server.starttls()
-        server.login(smtp_user, smtp_pass)
-        server.send_message(msg)
-    return True
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        return 200 <= resp.status < 300
 
 
 def is_same_as_current_password(email, new_password):
     """Returns True if new_password matches the user's currently stored password."""
-    # Checks via authenticate_user so we don't need direct SQL in app.py;
-    # ensure database.py also blocks reusing old password hashes in update_user_password.
     existing_user = authenticate_user(email, new_password)
     return existing_user is not None
 
@@ -535,6 +536,11 @@ def download_cv():
 @app.route("/health", methods=["GET"])
 def health():
     return jsonify({"status": "ok"}), 200
+
+
+if __name__ == "__main__":
+    debug_mode = os.environ.get("FLASK_DEBUG", "false").lower() == "true"
+    app.run(debug=debug_mode)
 
 
 if __name__ == "__main__":
