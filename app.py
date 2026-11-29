@@ -5,14 +5,32 @@ from io import BytesIO
 import os
 import re
 import smtplib
-from flask import Flask, Response, jsonify, redirect, render_template, request, session, url_for
+
+from flask import (
+    Flask,
+    Response,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pypdf import PdfReader
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
-from database import authenticate_user, create_user, init_db, save_scan, update_user_password
+from werkzeug.security import check_password_hash
+
+from database import (
+    authenticate_user,
+    create_user,
+    init_db,
+    save_scan,
+    update_user_password,
+)
 from scorer import evaluate_ats
 
 app = Flask(__name__)
@@ -31,13 +49,19 @@ def get_serializer():
 
 
 def send_reset_email(to_email, reset_url):
-    smtp_host = os.environ.get("SMTP_HOST", "").strip()
-    smtp_port = int(os.environ.get("SMTP_PORT", "587"))
-    smtp_user = os.environ.get("SMTP_USER", "").strip()
-    smtp_pass = os.environ.get("SMTP_PASS", "").strip()
-    smtp_from = os.environ.get("SMTP_FROM", smtp_user or "noreply@rolefitcv.app").strip()
+    smtp_host = (os.environ.get("SMTP_HOST") or "smtp.gmail.com").strip()
+    smtp_port = int((os.environ.get("SMTP_PORT") or "587").strip())
+    smtp_user = (
+        os.environ.get("MAIL_USERNAME") or os.environ.get("SMTP_USER") or ""
+    ).strip()
+    smtp_pass = (
+        os.environ.get("MAIL_APP_PASSWORD") or os.environ.get("SMTP_PASS") or ""
+    ).strip()
+    smtp_from = (
+        os.environ.get("SMTP_FROM") or smtp_user or "noreply@rolefitcv.app"
+    ).strip()
 
-    if not smtp_host or not smtp_user or not smtp_pass:
+    if not smtp_user or not smtp_pass:
         print(f"[RoleFitCV Password Reset Link for {to_email}]: {reset_url}")
         return False
 
@@ -46,15 +70,24 @@ def send_reset_email(to_email, reset_url):
     msg["From"] = smtp_from
     msg["To"] = to_email
     msg.set_content(
-        f"Hi,\n\nUse this link to reset your RoleFitCV password (valid for 30 minutes):\n{reset_url}\n\n"
+        f"Hi,\n\nUse this link to reset your RoleFitCV password (valid for 30 minutes):\n"
+        f"{reset_url}\n\n"
         "If you did not request this, you can ignore this email."
     )
 
-    with smtplib.SMTP(smtp_host, smtp_port) as server:
+    with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
         server.starttls()
         server.login(smtp_user, smtp_pass)
         server.send_message(msg)
     return True
+
+
+def is_same_as_current_password(email, new_password):
+    """Returns True if new_password matches the user's currently stored password."""
+    # Checks via authenticate_user so we don't need direct SQL in app.py;
+    # ensure database.py also blocks reusing old password hashes in update_user_password.
+    existing_user = authenticate_user(email, new_password)
+    return existing_user is not None
 
 
 def login_required(view_func):
@@ -63,6 +96,7 @@ def login_required(view_func):
         if "user_id" not in session:
             return redirect(url_for("login"))
         return view_func(*args, **kwargs)
+
     return wrapped
 
 
@@ -124,7 +158,7 @@ def build_resume_pdf_bytes(cv_text):
     )
 
     story = []
-    lines = [l.rstrip() for l in (cv_text or "").splitlines()]
+    lines = [line.rstrip() for line in (cv_text or "").splitlines()]
     for idx, line in enumerate(lines):
         stripped = line.strip()
         if not stripped:
@@ -224,13 +258,25 @@ def forgot_password():
         else:
             token = get_serializer().dumps(email_val, salt="rolefitcv-pw-reset")
             reset_url = url_for("reset_password", token=token, _external=True)
-            sent = send_reset_email(email_val, reset_url)
-            if sent:
-                info = "If an account exists for that email, a password reset link has been sent."
-            else:
-                info = f"Reset link generated (check your terminal console for local testing): {reset_url}"
+            try:
+                sent = send_reset_email(email_val, reset_url)
+                if sent:
+                    info = (
+                        "If an account exists for that email, a password reset link "
+                        "has been sent."
+                    )
+                else:
+                    info = (
+                        "Reset link generated (check your terminal console for local "
+                        f"testing): {reset_url}"
+                    )
+            except Exception as exc:
+                app.logger.error("Failed to send reset email: %s", exc)
+                error = "Could not send reset email right now. Please try again later."
 
-    return render_template("forgot_password.html", error=error, info=info, email=email_val)
+    return render_template(
+        "forgot_password.html", error=error, info=info, email=email_val
+    )
 
 
 @app.route("/reset-password/<token>", methods=["GET", "POST"])
@@ -256,12 +302,18 @@ def reset_password(token):
     if request.method == "POST":
         new_pw = request.form.get("password", "")
         confirm_pw = request.form.get("confirm_password", "")
-        if new_pw != confirm_pw:
+        if len(new_pw) < 6:
+            error = "Password must be at least 6 characters."
+        elif new_pw != confirm_pw:
             error = "Passwords do not match."
+        elif is_same_as_current_password(email, new_pw):
+            error = "New password cannot be the same as your old password."
         else:
             ok, err = update_user_password(email, new_pw)
             if ok:
-                success = "Password updated. You can now sign in with your new password."
+                success = (
+                    "Password updated. You can now sign in with your new password."
+                )
             else:
                 error = err or "Could not update password."
 
@@ -295,7 +347,9 @@ def jobs_view():
     years_of_exp = (request.form.get("years_of_exp") or "0").strip()
     resume_text = (request.form.get("resume_text") or "").strip()
     user_inputs_text = (request.form.get("user_inputs_text") or "").strip()
-    location_pref = (request.form.get("location_pref") or "Navi Mumbai / Mumbai").strip()
+    location_pref = (
+        request.form.get("location_pref") or "Navi Mumbai / Mumbai"
+    ).strip()
     posted_within = (request.form.get("posted_within") or "7d").strip().lower()
 
     if posted_within not in {"24h", "7d", "30d"}:
@@ -320,14 +374,18 @@ def jobs_view():
                 if pdf_extracted:
                     resume_text = pdf_extracted
             except Exception:
-                error = "Could not read that PDF file. Try pasting your resume text instead."
+                error = (
+                    "Could not read that PDF file. Try pasting your resume text "
+                    "instead."
+                )
 
         if not error and not resume_text and not target_role:
             error = "Please enter a target role or upload/paste your resume."
         elif not error:
             effective_jd = f"{target_role} {user_inputs_text} {location_pref}".strip()
             result = evaluate_ats(
-                resume_text or f"Target Role: {target_role}\nSkills: {user_inputs_text}",
+                resume_text
+                or f"Target Role: {target_role}\nSkills: {user_inputs_text}",
                 effective_jd,
                 user_inputs_text=user_inputs_text,
                 target_role=target_role,
@@ -372,7 +430,9 @@ def create_cv_view():
         jd_text = (request.form.get("jd_text") or "").strip()
         resume_text = (request.form.get("resume_text") or "").strip()
         user_inputs_text = (request.form.get("user_inputs_text") or "").strip()
-        location_pref = (request.form.get("location_pref") or "Navi Mumbai / Mumbai").strip()
+        location_pref = (
+            request.form.get("location_pref") or "Navi Mumbai / Mumbai"
+        ).strip()
         posted_within = (request.form.get("posted_within") or "7d").strip().lower()
         if posted_within not in {"24h", "7d", "30d"}:
             posted_within = "7d"
@@ -384,10 +444,16 @@ def create_cv_view():
                 if pdf_extracted:
                     resume_text = pdf_extracted
             except Exception:
-                error = "Could not read that PDF file. Try pasting your resume text instead."
+                error = (
+                    "Could not read that PDF file. Try pasting your resume text "
+                    "instead."
+                )
 
         if not error and (not resume_text or not jd_text):
-            error = "Please provide both resume content (PDF or text) and a job description."
+            error = (
+                "Please provide both resume content (PDF or text) and a job "
+                "description."
+            )
         elif not error:
             result = evaluate_ats(
                 resume_text,
@@ -429,29 +495,40 @@ def create_cv_view():
 @login_required
 def download_cv():
     fmt = (request.values.get("format") or "pdf").lower()
-    content = (request.form.get("edited_cv_text") or session.get("last_merged_cv") or "").strip()
-    role_slug = "".join(
-        c if c.isalnum() else "_"
-        for c in (session.get("last_target_role") or "RoleFitCV").lower()
-    ).strip("_") or "rolefitcv"
+    content = (
+        request.form.get("edited_cv_text") or session.get("last_merged_cv") or ""
+    ).strip()
+    role_slug = (
+        "".join(
+            c if c.isalnum() else "_"
+            for c in (session.get("last_target_role") or "RoleFitCV").lower()
+        ).strip("_")
+        or "rolefitcv"
+    )
 
     if fmt == "pdf":
         pdf_bytes = build_resume_pdf_bytes(content)
         return Response(
             pdf_bytes,
             mimetype="application/pdf",
-            headers={"Content-Disposition": f'attachment; filename="{role_slug}_cv.pdf"'},
+            headers={
+                "Content-Disposition": f'attachment; filename="{role_slug}_cv.pdf"'
+            },
         )
     if fmt == "md":
         return Response(
             content,
             mimetype="text/markdown; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="{role_slug}_cv.md"'},
+            headers={
+                "Content-Disposition": f'attachment; filename="{role_slug}_cv.md"'
+            },
         )
     return Response(
         content,
         mimetype="text/plain; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{role_slug}_cv.txt"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{role_slug}_cv.txt"'
+        },
     )
 
 
